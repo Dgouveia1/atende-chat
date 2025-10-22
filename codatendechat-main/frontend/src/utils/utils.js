@@ -1,3 +1,13 @@
+export function capitalize(str) {
+    // Verifique se a string não está vazia
+    if (str.length === 0) {
+      return str;
+    }
+
+    // Capitalize a primeira letra e concatene com o restante da string
+    return str.charAt(0).toUpperCase() + str.slice(1);
+}
+
 function getRGB(c) {
   return parseInt(c, 16) || c
 }
@@ -29,8 +39,6 @@ function getTextColor(bgColor) {
   return whiteContrast > blackContrast ? '#ffffff' : '#000000'
 }
 
-const contrastColor = (color) => {
+export const contrastColor = (color) => {
     return getTextColor(color);
 }
-
-export default contrastColor;
