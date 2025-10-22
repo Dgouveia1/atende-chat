@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useReducer, useContext } from "react";
-import openSocket from "../../services/socket-io";
+import { supabase } from "../../services/supabaseClient";
 
 import { makeStyles } from "@material-ui/core/styles";
 import List from "@material-ui/core/List";
@@ -11,11 +11,6 @@ import TicketsListSkeleton from "../TicketsListSkeleton";
 import useTickets from "../../hooks/useTickets";
 import { i18n } from "../../translate/i18n";
 import { AuthContext } from "../../context/Auth/AuthContext";
-
-import api from "../../services/api";
-import toastError from "../../errors/toastError";
-import { toast } from "react-toastify";
-import { useHistory } from "react-router-dom";
 
 const useStyles = makeStyles((theme) => ({
 	ticketsListWrapper: {
@@ -169,13 +164,9 @@ const TicketsList = (props) => {
 		tags,
 	} = props;
 	const classes = useStyles();
-	const history = useHistory();
 	const [pageNumber, setPageNumber] = useState(1);
 	const [ticketsList, dispatch] = useReducer(reducer, []);
 	const { user } = useContext(AuthContext);
-	const { profile, queues } = user;
-	const [settings, setSettings] = useState([]);
-
 
 	useEffect(() => {
 		dispatch({ type: "RESET" });
@@ -188,141 +179,39 @@ const TicketsList = (props) => {
 		status,
 		showAll,
 		tags: JSON.stringify(tags),
-		queueIds: JSON.stringify(selectedQueueIds),
+		queueIds: selectedQueueIds,
 	});
 
-
+	useEffect(() => {
+		dispatch({ type: "LOAD_TICKETS", payload: tickets });
+	}, [tickets]);
 
 	useEffect(() => {
-		const fetchSession = async () => {
-			try {
-				const { data } = await api.get("/settings");
-				setSettings(data);
-			} catch (err) {
-				toastError(err);
-			}
-		};
-		fetchSession();
-	}, []);
-
-
-
-	const handleChangeBooleanSetting = async e => {
-		const selectedValue = e.target.checked ? "enabled" : "disabled";
-		const settingKey = e.target.name;
-
-		try {
-			await api.put(`/settings/${settingKey}`, {
-				value: selectedValue,
-			});
-			toast.success(i18n.t("settings.success"));
-			history.go(0);
-		} catch (err) {
-			toastError(err);
-		}
-	};
-
-
-
-	useEffect(() => {
-
-		const queueIds = queues.map((q) => q.id);
-		const filteredTickets = tickets.filter((t) => queueIds.indexOf(t.queueId) > -1);
-		const getSettingValue = key => {
-			const { value } = settings.find(s => s.key === key);
-			return value;
-		};
-		const allticket = user.allTicket === 'enabled';
-
-
-
-
-		// Função para identificação liberação da settings 
-		if (profile === "admin" || allticket) {
-			dispatch({ type: "LOAD_TICKETS", payload: tickets });
-		} else {
-			dispatch({ type: "LOAD_TICKETS", payload: filteredTickets });
-		}
-
-
-
-
-	}, [tickets, status, searchParam, queues, profile]);
-
-	useEffect(() => {
-		const socket = openSocket();
-    if (!socket) {
-      return () => {}; 
-    }
-
-		const shouldUpdateTicket = (ticket) =>
-			(!ticket.userId || ticket.userId === user?.id || showAll) &&
-			(!ticket.queueId || selectedQueueIds.indexOf(ticket.queueId) > -1);
-
-		const notBelongsToUserQueues = (ticket) =>
-			ticket.queueId && selectedQueueIds.indexOf(ticket.queueId) === -1;
-
-		socket.on("ready", () => {
-			if (status) {
-				socket.emit("joinTickets", status);
-			} else {
-				socket.emit("joinNotification");
-			}
-		});
-
-		socket.on("ticket", (data) => {
-			if (data.action === "updateUnread") {
-				dispatch({
-					type: "RESET_UNREAD",
-					payload: data.ticketId,
-				});
-			}
-
-			if (data.action === "update" && shouldUpdateTicket(data.ticket)) {
-				dispatch({
-					type: "UPDATE_TICKET",
-					payload: data.ticket,
-				});
-			}
-
-			if (data.action === "update" && notBelongsToUserQueues(data.ticket)) {
-				dispatch({ type: "DELETE_TICKET", payload: data.ticket.id });
-			}
-
-			if (data.action === "delete") {
-				dispatch({ type: "DELETE_TICKET", payload: data.ticketId });
-			}
-		});
-
-		socket.on("appMessage", (data) => {
-			if (data.action === "create" && shouldUpdateTicket(data.ticket)) {
-				dispatch({
-					type: "UPDATE_TICKET_UNREAD_MESSAGES",
-					payload: data.ticket,
-				});
-			}
-		});
-
-		socket.on("contact", (data) => {
-			if (data.action === "update") {
-				dispatch({
-					type: "UPDATE_TICKET_CONTACT",
-					payload: data.contact,
-				});
-			}
-		});
+        const channel = supabase
+            .channel('public:tickets')
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'tickets' }, payload => {
+                if (payload.eventType === 'INSERT') {
+                    dispatch({ type: "UPDATE_TICKET", payload: payload.new });
+                }
+                if (payload.eventType === 'UPDATE') {
+                    dispatch({ type: "UPDATE_TICKET", payload: payload.new });
+                }
+                if (payload.eventType === 'DELETE') {
+                    dispatch({ type: "DELETE_TICKET", payload: payload.old.id });
+                }
+            })
+            .subscribe()
 
 		return () => {
-			socket.disconnect();
+			supabase.removeChannel(channel);
 		};
-	}, [status, showAll, user, selectedQueueIds]);
+	}, []);
 
 	useEffect(() => {
 		if (typeof updateCount === "function") {
 			updateCount(ticketsList.length);
 		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [ticketsList]);
+	}, [ticketsList, updateCount]);
 
 	const loadMore = () => {
 		setPageNumber((prevState) => prevState + 1);
